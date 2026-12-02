@@ -691,9 +691,9 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
                 lines = "\n".join("  %s: %.1f px" % (r.name, r.distortion_px) for r in bad)
                 can = all(self.views.get(r.name) for r in bad)
                 QtWidgets.QMessageBox.warning(self, TITLE, (
-                    "Lens distortion detected:\n%s\n\nMAMMA assumes undistorted (pinhole) videos, and the YAML "
-                    "says so. The capture videos of these cameras are the original, distorted ones.\n\n%s") % (
-                    lines, "Press 'Undistort Views' to write corrected copies and use those." if can else
+                    "Saved %s\n\nLens distortion detected:\n%s\n\nMAMMA assumes undistorted (pinhole) videos, and "
+                    "the YAML says so. The capture videos of these cameras are the original, distorted ones.\n\n%s") % (
+                    path, lines, "Press 'Undistort Views' to write corrected copies and use those." if can else
                     "Add the capture videos (+ Capture Videos…) and press 'Undistort Views', "
                     "or undistort them yourself before running MAMMA."))
 
