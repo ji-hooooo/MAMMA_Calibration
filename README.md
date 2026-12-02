@@ -24,10 +24,15 @@ the corrected videos are written as mp4v without audio.
 You need one board and, per camera, one or two short videos. Keep each camera's zoom, focus
 and resolution the same as for the real capture, and do not move the cameras afterwards.
 
-1. **Print the board.** *Save Board Image…* writes a PNG at true size (default 7 × 5 squares of
-   80 mm = 560 × 400 mm plus margin, A2). Print at 100 % (no "fit to page"), glue it to something
-   flat and rigid, then measure one square with a ruler and enter the real size. Bigger rooms need
-   a bigger board (raise *Square (mm)*): every camera must see the floor board clearly.
+1. **Print the board.** *Save for Printing…* with the default preset, **A2 from 4 × A4 sheets**
+   (6 × 4 squares of 90 mm, markers 67 mm = 540 × 360 mm), writes a 4-page PDF. Print it at 100 % /
+   actual size (no "fit to page") and check the 100 mm bar on each sheet with a ruler. Cut each sheet
+   along the grey line next to *CUT*, butt the sheets edge to edge in the printed order (A1 A2 / B1 B2),
+   tape them on the back and fix them to something flat and rigid. The cuts fall on square edges, so no
+   marker is split. A3 / Letter sheets and a single true-size PNG (for a large-format printer) work too.
+   Then measure one square with a ruler and enter the real size.
+   Bigger rooms need a bigger board (raise *Square size*): as a rule of thumb the markers should be
+   40–50 px wide in the floor video (about A2 for 4K cameras at 3–4 m, A0 for 1080p).
 2. **Lens video** (per camera, ~20 s). Hold the board up and move it slowly through the whole
    picture — centre, edges and **all four corners** — tilting it different ways. Sharp, not blurred.
    If you know the lens instead, set *Lens* to *Values* and enter the focal length and sensor width

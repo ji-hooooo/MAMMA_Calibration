@@ -25,6 +25,15 @@ from . import __version__, core
 TITLE = "MAMMA Calibration"
 COL_NAME, COL_LENS, COL_LENS_VIDEO, COL_FOCAL, COL_SENSOR, COL_FLOOR, COL_STATUS = range(7)
 LENS_VIDEO, LENS_VALUES = "Measure from video", "Enter values"
+#: Board presets: (label, (squares across, down, square mm, marker mm), print choice).
+PRESETS = (
+    ("A2 from 4 × A4 sheets", (6, 4, 90.0, 67.0), "A4"),
+    ("A2 single sheet", (7, 5, 80.0, 60.0), ""),
+)
+CUSTOM = "Custom"
+#: Print choices: (label, paper key; "" = one PNG at true size).
+PRINTS = (("A4 sheets (PDF)", "A4"), ("A3 sheets (PDF)", "A3"), ("Letter sheets (PDF)", "Letter"),
+          ("One image (PNG)", ""))
 VIDEO_FILTER = "Videos (%s);;All files (*)" % " ".join("*" + s for s in core.VIDEO_SUFFIXES)
 
 # Colours (dark theme, teal accent).
@@ -72,8 +81,10 @@ HELP_HTML = """
 <p>Keep every camera's zoom, focus and resolution exactly as for the real capture,
 and do not move the cameras afterwards.</p>
 <ol>
-<li><b>Print the board.</b> <i>Save Board Image</i>, print at 100&nbsp;% (no "fit to page"),
-glue it to something flat and rigid. Measure one square with a ruler and enter the real size.</li>
+<li><b>Print the board.</b> The default preset splits an A2 board over 4 A4 sheets:
+<i>Save for Printing</i>, print the PDF at 100&nbsp;% / actual size (no "fit to page") and check the
+100&nbsp;mm bar with a ruler. Cut each sheet along the grey lines marked CUT, butt the sheets edge to edge
+(A1 A2 / B1 B2) and tape them on the back, on something flat and rigid. Measure one square and enter the real size.</li>
 <li><b>Lens video</b> (per camera, ~20&nbsp;s). Hold the board up and move it slowly through the
 whole picture &mdash; centre, edges and <b>all four corners</b> &mdash; tilting it different ways.
 Keep it sharp. If you know the lens, choose <i>Enter values</i> instead.</li>
@@ -240,20 +251,29 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
             frame, layout, _ = card(1, "Board", "Print it at 100 %, then enter the size you measure.")
             row = QtWidgets.QHBoxLayout()
             row.setSpacing(14)
-            default = core.Board()
-            self.squares_x = self._spin(row, "Squares across", default.squares_x)
-            self.squares_y = self._spin(row, "Squares down", default.squares_y)
-            self.square_mm = self._dspin(row, "Square size", default.square_m * 1000)
-            self.marker_mm = self._dspin(row, "Marker size", default.marker_m * 1000)
+            self.preset = QtWidgets.QComboBox()
+            self.preset.addItems([p[0] for p in PRESETS] + [CUSTOM])
+            row.addLayout(labelled(self.preset, "Preset"))
+            _label, (sx, sy, sq, mk), _paper = PRESETS[0]
+            self.squares_x = self._spin(row, "Squares across", sx)
+            self.squares_y = self._spin(row, "Squares down", sy)
+            self.square_mm = self._dspin(row, "Square size", sq)
+            self.marker_mm = self._dspin(row, "Marker size", mk)
             self.board_size = QtWidgets.QLabel()
             self.board_size.setObjectName("Hint")
             row.addLayout(labelled(self.board_size, "Board"))
             row.addStretch(1)
-            save_board = QtWidgets.QPushButton("Save Board Image…")
+            self.print_on = QtWidgets.QComboBox()
+            self.print_on.addItems([p[0] for p in PRINTS])
+            row.addLayout(labelled(self.print_on, "Print on"))
+            save_board = QtWidgets.QPushButton("Save for Printing…")
             row.addWidget(save_board, 0, QtCore.Qt.AlignBottom)
             save_board.clicked.connect(self.save_board)
+            self._applying = False
+            self.preset.currentIndexChanged.connect(self.apply_preset)
+            self.print_on.currentIndexChanged.connect(lambda _i: self.update_board_size())
             for spin in (self.squares_x, self.squares_y, self.square_mm, self.marker_mm):
-                spin.valueChanged.connect(self.update_board_size)
+                spin.valueChanged.connect(self.board_edited)
             layout.addLayout(row)
             root.addWidget(frame)
 
@@ -358,7 +378,7 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
 
             for name, video in cameras:
                 self.add_row(name, video)
-            self.update_board_size()
+            self.apply_preset(0)
             self.refresh()
 
         # -- helpers ----------------------------------------------------
@@ -392,10 +412,41 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
             return core.Board(self.squares_x.value(), self.squares_y.value(),
                               self.square_mm.value() / 1000.0, self.marker_mm.value() / 1000.0)
 
+        def paper(self):
+            return PRINTS[self.print_on.currentIndex()][1]
+
+        def apply_preset(self, index):
+            if index >= len(PRESETS):
+                return
+            _label, values, paper = PRESETS[index]
+            self._applying = True
+            for spin, value in zip((self.squares_x, self.squares_y, self.square_mm, self.marker_mm), values):
+                spin.setValue(value)
+            self.print_on.setCurrentIndex([p[1] for p in PRINTS].index(paper))
+            self._applying = False
+            self.update_board_size()
+
+        def board_edited(self):
+            if not self._applying:
+                values = (self.squares_x.value(), self.squares_y.value(), self.square_mm.value(),
+                          self.marker_mm.value())
+                match = [i for i, p in enumerate(PRESETS) if p[1] == values]
+                self.preset.blockSignals(True)
+                self.preset.setCurrentIndex(match[0] if match else len(PRESETS))
+                self.preset.blockSignals(False)
+            self.update_board_size()
+
         def update_board_size(self):
             w = self.squares_x.value() * self.square_mm.value()
             h = self.squares_y.value() * self.square_mm.value()
-            self.board_size.setText("%.0f × %.0f mm" % (w, h))
+            text = "%.0f × %.0f mm" % (w, h)
+            if self.paper():
+                try:
+                    _page, cols, rows = core.tile_plan(self.board(), self.paper())
+                    text += "  ·  %d sheets" % (len(cols) * len(rows))
+                except core.CalibrationError as error:
+                    text += "  ·  " + str(error)
+            self.board_size.setText(text)
 
         def show_help(self):
             box = QtWidgets.QMessageBox(self)
@@ -546,14 +597,28 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
                 board = self.board()
             except core.CalibrationError as error:
                 return self.error(str(error))
-            path, _ = QtWidgets.QFileDialog.getSaveFileName(
-                self, "Save board image (print at 100 %)", "charuco_%dx%d_%gmm.png"
-                % (board.squares_x, board.squares_y, board.square_m * 1000), "PNG (*.png)")
-            if path:
+            paper = self.paper()
+            stem = "charuco_%dx%d_%gmm" % (board.squares_x, board.squares_y, board.square_m * 1000)
+            if paper:
+                path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                    self, "Save board sheets (print at 100 % / actual size)", stem + "_%s.pdf" % paper, "PDF (*.pdf)")
+                if not path:
+                    return
+                try:
+                    count = core.save_board_pdf(board, path, paper)
+                except core.CalibrationError as error:
+                    return self.error(str(error))
+                self.say("Saved %s: %d %s sheets. Print at 100 %% (actual size), check the 100 mm bar, cut along "
+                         "the grey lines and join edge to edge." % (Path(path).name, count, paper), GOOD)
+            else:
+                path, _ = QtWidgets.QFileDialog.getSaveFileName(
+                    self, "Save board image (print at 100 %)", stem + ".png", "PNG (*.png)")
+                if not path:
+                    return
                 core.save_board_image(board, path)
                 w, h = (v * 1000 + 20 for v in board.size_m)
                 self.say("Board saved: %s  (%.0f × %.0f mm, print at 100 %%)" % (Path(path).name, w, h), GOOD)
-                self.log("Board saved: " + path)
+            self.log("Board saved: " + path)
 
         # -- background work -------------------------------------------
         def run(self, work, done):

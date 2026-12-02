@@ -185,3 +185,31 @@ def test_command_line_cameras():
 
     cameras, output, result = parse_args(["--camera", "a=/x/a.mp4", "--views", "/y/cam_02.mov", "--output", "o.yaml"])
     assert cameras == [("a", "/x/a.mp4"), ("cam_02", "/y/cam_02.mov")] and output == "o.yaml" and result == ""
+
+
+def test_a2_from_four_a4_sheets_cuts_on_square_edges_and_reassembles(tmp_path):
+    board = core.Board(6, 4, 0.090, 0.067)
+    page_mm, cols, rows = core.tile_plan(board, "A4")
+    assert page_mm == (297.0, 210.0) and cols == [(0, 3), (3, 6)] and rows == [(0, 2), (2, 4)]
+    pages = core.board_pages(board, "A4", dpi=150)
+    assert [name for name, _p, _a in pages] == ["A1", "A2", "B1", "B2"]
+    square = int(round(90 * 150 / 25.4))
+    full = board.cv().generateImage((6 * square, 4 * square), marginSize=0, borderBits=1)
+    stitched = np.zeros_like(full)
+    for (name, page, (x, y)), (r, c) in zip(pages, [(0, 0), (0, 1), (1, 0), (1, 1)]):
+        (c0, c1), (r0, r1) = cols[c], rows[r]
+        h, w = (r1 - r0) * square, (c1 - c0) * square
+        stitched[r0 * square:r0 * square + h, c0 * square:c0 * square + w] = page[y:y + h, x:x + w]
+    assert np.array_equal(stitched, full)
+    assert core.detect(board, cv2.resize(stitched, None, fx=0.4, fy=0.4)) is not None
+    path = tmp_path / "board.pdf"
+    assert core.save_board_pdf(board, path, "A4") == 4
+    data = path.read_bytes()
+    assert data.startswith(b"%PDF") and data.count(b"/Type /Page ") == 4 and b"/MediaBox [0 0 841.8898 595.2756]" in data
+
+
+def test_tile_plan_more_sheets_and_too_big():
+    _page, cols, rows = core.tile_plan(core.Board(7, 5, 0.080, 0.060), "A4")
+    assert len(cols) * len(rows) == 8  # portrait beats landscape (9)
+    with pytest.raises(core.CalibrationError, match="does not fit"):
+        core.tile_plan(core.Board(3, 3, 0.300, 0.200), "A4")

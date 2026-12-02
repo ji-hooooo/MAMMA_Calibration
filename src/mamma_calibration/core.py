@@ -145,6 +145,157 @@ def _png_with_dpi(png: bytes, dpi: int) -> bytes:
     return png[:33] + chunk + png[33:]  # right after the 8-byte signature + 25-byte IHDR
 
 
+
+# -- board on printer sheets ---------------------------------------------------
+
+#: Sheet sizes (mm, landscape) and the unprinted border kept on every side.
+PAPERS = {"A4": (297.0, 210.0), "A3": (420.0, 297.0), "Letter": (279.4, 215.9)}
+PRINT_MARGIN_MM = 10.0
+
+
+def _groups(count: int, per: int) -> list:
+    """Split ``count`` squares into runs of at most ``per``, as even as possible."""
+
+    tiles = -(-count // per)
+    base, extra = divmod(count, tiles)
+    out, start = [], 0
+    for i in range(tiles):
+        size = base + (1 if i < extra else 0)
+        out.append((start, start + size))
+        start += size
+    return out
+
+
+def tile_plan(board: Board, paper: str = "A4") -> tuple:
+    """``(page_mm, column runs, row runs)``: the board cut on square edges into sheets.
+
+    Both sheet orientations are tried; the one needing fewer sheets wins.
+    """
+
+    if paper not in PAPERS:
+        raise CalibrationError("unknown paper %r" % paper)
+    s = board.square_m * 1000.0
+    best = None
+    for page in (PAPERS[paper], PAPERS[paper][::-1]):
+        across = int((page[0] - 2 * PRINT_MARGIN_MM) // s)
+        down = int((page[1] - 2 * PRINT_MARGIN_MM) // s)
+        if across < 1 or down < 1:
+            continue
+        plan = (page, _groups(board.squares_x, across), _groups(board.squares_y, down))
+        if best is None or len(plan[1]) * len(plan[2]) < len(best[1]) * len(best[2]):
+            best = plan
+    if best is None:
+        raise CalibrationError("a %g mm square does not fit on %s paper" % (s, paper))
+    return best
+
+
+def board_pages(board: Board, paper: str = "A4", dpi: int = 300) -> list:
+    """One grayscale page image per sheet: ``(name, page, (x, y) of the board part in px)``."""
+
+    page_mm, cols, rows = tile_plan(board, paper)
+    px_mm = dpi / 25.4
+    square = int(round(board.square_m * 1000.0 * px_mm))
+    full = board.cv().generateImage((board.squares_x * square, board.squares_y * square), marginSize=0,
+                                    borderBits=1)
+    pw, ph = (int(round(v * px_mm)) for v in page_mm)
+    font, grey = cv2.FONT_HERSHEY_SIMPLEX, 110
+    k = px_mm / (300 / 25.4)  # text sizes below are for 300 dpi
+    big, small, thick = 1.6 * k, 1.05 * k, max(1, int(round(2 * k)))
+
+    def text(page, words, at, scale, colour):
+        cv2.putText(page, words, at, font, scale, colour, thick, cv2.LINE_AA)
+    pages = []
+    for ri, (r0, r1) in enumerate(rows):
+        for ci, (c0, c1) in enumerate(cols):
+            name = "%s%d" % (chr(ord("A") + ri), ci + 1)
+            part = full[r0 * square:r1 * square, c0 * square:c1 * square]
+            page = np.full((ph, pw), 255, np.uint8)
+            x, y = (pw - part.shape[1]) // 2, (ph - part.shape[0]) // 2
+            page[y:y + part.shape[0], x:x + part.shape[1]] = part
+            x1, y1 = x + part.shape[1], y + part.shape[0]
+            tick, gap = int(6 * px_mm), int(1 * px_mm)
+            # seam sides: cut exactly along the board edge, marked by ticks in the margin
+            seams = {"left": c0 > 0, "right": c1 < board.squares_x, "top": r0 > 0, "bottom": r1 < board.squares_y}
+            for side, on in seams.items():
+                if not on:
+                    continue
+                # hairline just outside the board: cut along it (white squares have no visible edge)
+                if side == "left":
+                    page[y:y1, x - 1] = 170
+                elif side == "right":
+                    page[y:y1, x1] = 170
+                elif side == "top":
+                    page[y - 1, x:x1] = 170
+                else:
+                    page[y1, x:x1] = 170
+                if side in ("left", "right"):
+                    cx = x if side == "left" else x1 - 1
+                    for cy, d in ((y, -1), (y1 - 1, 1)):
+                        cv2.line(page, (cx, cy + d * gap), (cx, cy + d * (gap + tick)), grey, 3)
+                    (tw, th), _ = cv2.getTextSize("CUT", font, big, thick)
+                    text(page, "CUT", (cx - gap * 2 - tw if side == "left" else cx + gap * 2, (y + y1 + th) // 2),
+                         big, grey)
+                else:
+                    cy = y if side == "top" else y1 - 1
+                    for cx, d in ((x, -1), (x1 - 1, 1)):
+                        cv2.line(page, (cx + d * gap, cy), (cx + d * (gap + tick), cy), grey, 3)
+                    (tw, th), _ = cv2.getTextSize("CUT", font, big, thick)
+                    text(page, "CUT", ((x + x1 - tw) // 2, cy - gap * 2 if side == "top" else cy + gap * 2 + th),
+                         big, grey)
+            label = "%s of %dx%d  |  ChArUco %dx%d, square %g mm, marker %g mm  |  print at 100 %% (actual size)" % (
+                name, len(rows), len(cols), board.squares_x, board.squares_y, board.square_m * 1000,
+                board.marker_m * 1000)
+            text(page, label, (int(PRINT_MARGIN_MM * px_mm * 0.5), int(5 * px_mm)), small, 0)
+            order = "  ".join(" ".join("%s%d" % (chr(ord("A") + r), c + 1) for c in range(len(cols)))
+                              + (" /" if r < len(rows) - 1 else "") for r in range(len(rows)))
+            text(page, "Join edge to edge, tape on the back: " + order,
+                 (int(PRINT_MARGIN_MM * px_mm * 0.5), int(9 * px_mm)), small, grey)
+            # 100 mm scale bar in the bottom margin
+            bx, by = int(PRINT_MARGIN_MM * px_mm * 0.5), ph - int(4 * px_mm)
+            cv2.line(page, (bx, by), (bx + int(round(100 * px_mm)), by), 0, 3)
+            for t in range(0, 101, 10):
+                tx = bx + int(round(t * px_mm))
+                cv2.line(page, (tx, by), (tx, by - int((2.5 if t % 50 == 0 else 1.2) * px_mm)), 0, 3)
+            text(page, "100 mm - check with a ruler", (bx + int(103 * px_mm), by), small, 0)
+            pages.append((name, page, (x, y)))
+    return pages
+
+
+def save_board_pdf(board: Board, path: str | Path, paper: str = "A4", dpi: int = 300) -> int:
+    """Write the board split over ``paper`` sheets as a PDF; returns the sheet count."""
+
+    import zlib
+
+    page_mm = tile_plan(board, paper)[0]
+    pages = board_pages(board, paper, dpi)
+    w_pt, h_pt = (v / 25.4 * 72.0 for v in page_mm)
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", None]
+    kids = []
+    for _name, image, _at in pages:
+        data = zlib.compress(image.tobytes(), 9)
+        img_id, content_id, page_id = len(objects) + 1, len(objects) + 2, len(objects) + 3
+        objects.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+                       b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n" % (
+                           image.shape[1], image.shape[0], len(data)) + data + b"\nendstream")
+        draw = b"q %.4f 0 0 %.4f 0 0 cm /Im0 Do Q" % (w_pt, h_pt)
+        objects.append(b"<< /Length %d >>\nstream\n" % len(draw) + draw + b"\nendstream")
+        objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f] /Resources << /XObject "
+                       b"<< /Im0 %d 0 R >> >> /Contents %d 0 R >>" % (w_pt, h_pt, img_id, content_id))
+        kids.append(page_id)
+    objects[1] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (
+        b" ".join(b"%d 0 R" % k for k in kids), len(kids))
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    Path(path).write_bytes(bytes(out))
+    return len(pages)
+
 # -- video -------------------------------------------------------------------
 
 def video_size(path: str | Path) -> tuple:
