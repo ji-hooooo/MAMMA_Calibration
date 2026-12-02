@@ -42,6 +42,7 @@ DISTORTION_WARN_PX = 1.5
 MIN_CORNERS = 8
 #: Minimum good frames for a lens measurement.
 MIN_LENS_VIEWS = 6
+PINHOLE_RMS_RATIO = 1.1  # pinhole fit this close to the distorted one = no distortion
 VIDEO_SUFFIXES = (".mp4", ".mov", ".m4v", ".avi", ".mkv", ".mxf", ".webm")
 
 Progress = Optional[Callable[[str], None]]
@@ -412,9 +413,17 @@ def lens_from_video(path: str | Path, board: Board, samples: int = 80, progress:
         raise CalibrationError(
             "%s: the board was found in only %d frames (need %d). Film it closer, in more places and angles."
             % (Path(path).name, len(objects), MIN_LENS_VIEWS))
-    flags = cv2.CALIB_FIX_K3
-    rms, matrix, dist, _r, _t = cv2.calibrateCamera(objects, images, size, None, None, flags=flags)
+    rms, matrix, dist, _r, _t = cv2.calibrateCamera(objects, images, size, None, None, flags=cv2.CALIB_FIX_K3)
     dist = np.asarray(dist, dtype=np.float64).ravel()
+    # Distortion trades off against focal length when the board misses the frame corners, so a
+    # lens that is already straight (phones correct their video) can come out "distorted" with a
+    # wrong focal. Keep the distortion only if it explains the board clearly better than a pinhole.
+    # ponytail: fixed ratio test; a held-out-frames comparison if this misjudges real lenses
+    pin_rms, pin_matrix, _d, _r, _t = cv2.calibrateCamera(
+        objects, images, size, None, None,
+        flags=cv2.CALIB_FIX_K1 | cv2.CALIB_FIX_K2 | cv2.CALIB_FIX_K3 | cv2.CALIB_ZERO_TANGENT_DIST)
+    if pin_rms <= rms * PINHOLE_RMS_RATIO:
+        rms, matrix, dist = pin_rms, pin_matrix, np.zeros(4)
     return Lens(size=size, matrix=matrix, dist=np.concatenate([dist, np.zeros(4)])[:4], rms_px=float(rms),
                 views=len(objects), points=np.concatenate(images).reshape(-1, 2).astype(np.float64))
 

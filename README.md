@@ -56,8 +56,9 @@ quaternions in the OpenCV camera frame (+X right, +Y down, +Z forward).
 
 ### Lens distortion
 
-MAMMA fits a pinhole camera, so the YAML always carries zero distortion. If a measured lens
-moves points by more than 1.5 px, the tool warns. Press **Undistort Views** to write corrected
+MAMMA fits a pinhole camera, so the YAML always carries zero distortion. A lens is treated as
+distorted only if distortion fits the board clearly better (>10 %) than a plain pinhole; phones
+usually straighten their own video. If a measured lens moves points by more than 1.5 px, the tool warns. Press **Undistort Views** to write corrected
 copies of the capture videos to `<video folder>/undistorted/<camera>.mp4` (same size, fps, frames
 and audio) and give those to MAMMA. Nothing is rewritten unless you press it.
 
