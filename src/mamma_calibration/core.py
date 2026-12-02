@@ -353,11 +353,25 @@ def sample_frames(path: str | Path, count: int):
         capture.release()
 
 
+def make_detector(board: Board):
+    """ChArUco detector that also accepts small markers (a floor board seen from 4 m in 4K).
+
+    OpenCV's default drops markers under 3 % of the image size (~29 px at 4K), which loses
+    a floor board seen far and flat; 0.5 % keeps them, and false markers are still rejected
+    by the dictionary and the board layout.
+    """
+
+    params = cv2.aruco.DetectorParameters()
+    params.minMarkerPerimeterRate = 0.005
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    return cv2.aruco.CharucoDetector(board.cv(), cv2.aruco.CharucoParameters(), params)
+
+
 def detect(board: Board, frame: np.ndarray, detector=None):
     """``(object_points Nx3, image_points Nx2)`` of the visible ChArUco corners, or None."""
 
     cv_board = board.cv()
-    detector = detector or cv2.aruco.CharucoDetector(cv_board)
+    detector = detector or make_detector(board)
     gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     corners, ids, _markers, _marker_ids = detector.detectBoard(gray)
     if ids is None or len(ids) < MIN_CORNERS:
@@ -382,7 +396,7 @@ def lens_from_video(path: str | Path, board: Board, samples: int = 80, progress:
     """Measure the lens from a video of the board moved around the frame."""
 
     cv_board = board.cv()
-    detector = cv2.aruco.CharucoDetector(cv_board)
+    detector = make_detector(board)
     objects, images, size = [], [], None
     for index, frame in sample_frames(path, samples):
         size = (frame.shape[1], frame.shape[0])
@@ -439,7 +453,7 @@ _BOARD_TO_WORLD = np.diag([1.0, -1.0, -1.0])
 def floor_pose(path: str | Path, board: Board, lens: Lens, samples: int = 40, progress: Progress = None):
     """Camera-to-world rotation, camera centre (m) and reprojection RMS from the floor video."""
 
-    detector = cv2.aruco.CharucoDetector(board.cv())
+    detector = make_detector(board)
     best = None
     size = None
     for index, frame in sample_frames(path, samples):

@@ -71,6 +71,18 @@ mamma-calibration --camera cam_01=/take/videos/cam_01.mp4 --camera cam_02=/take/
 When the window closes, `--result` holds
 `{"calibration": "<saved yaml or empty>", "views": {"<camera>": "<undistorted video>"}}`.
 
+## Check it against a known rig
+
+```
+python scripts/simulate_rig.py some_mamma_calibration.yaml /tmp/sim [--scale 0.5] [--k1 -0.08] [--squares 6 4 90 67]
+```
+
+Renders lens and floor board videos through the cameras of any MAMMA YAML (blur, noise, mp4
+compression, lens distortion), calibrates them like the window does and prints position (cm),
+rotation (deg) and focal (%) errors against that YAML. With a 4-iPhone 4K rig (1.6 m high,
+~4 m away) and the A2 preset: 0.2–1.2 cm, under 0.15 deg, under 0.1 % focal. At 1080p the same
+rig needs a larger floor board.
+
 ## Develop
 
 ```
