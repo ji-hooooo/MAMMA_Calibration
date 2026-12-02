@@ -1,0 +1,11 @@
+MAMMA_Calibration
+Copyright 2026 MAMMA_Calibration contributors
+
+This is an unofficial tool. It is not affiliated with or endorsed by the authors of
+MAMMA (Max Planck Institute for Intelligent Systems); it only writes calibration
+files in the format MAMMA reads.
+
+Release builds bundle third-party software under their own licenses:
+  OpenCV (Apache-2.0), NumPy (BSD-3-Clause), PyYAML (MIT),
+  PySide6 / Qt for Python (LGPL-3.0; Qt libraries are shipped as separate,
+  replaceable shared libraries).
