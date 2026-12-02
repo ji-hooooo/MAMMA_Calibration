@@ -14,7 +14,7 @@ MAMMA does not calibrate cameras itself: it needs, for every camera, how the len
 - **App**: download the archive for your system from
   [Releases](../../releases), unpack, run `MAMMA_Calibration` (macOS: right-click → Open the first
   time, the app is not signed).
-- **Python 3.10+**: `pip install git+https://github.com/<owner>/MAMMA_Calibration` then run `mamma-calibration`.
+- **Python 3.10+**: `pip install git+https://github.com/ji-hooooo/MAMMA_Calibration` then run `mamma-calibration`.
 
 Optional: [ffmpeg](https://ffmpeg.org/) on `PATH` for *Undistort Views* (H.264 + audio). Without it
 the corrected videos are written as mp4v without audio.
