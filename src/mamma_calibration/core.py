@@ -26,6 +26,7 @@ import json
 import math
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -147,9 +148,14 @@ def _png_with_dpi(png: bytes, dpi: int) -> bytes:
 # -- video -------------------------------------------------------------------
 
 def video_size(path: str | Path) -> tuple:
+    """(width, height) of the decoded frames (rotation tags applied, unlike the stream header)."""
+
     capture = _open(path)
     try:
-        return int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        ok, frame = capture.read()
+        if not ok:
+            raise CalibrationError("%s has no readable frames" % Path(path).name)
+        return frame.shape[1], frame.shape[0]
     finally:
         capture.release()
 
@@ -293,12 +299,18 @@ def floor_pose(path: str | Path, board: Board, lens: Lens, samples: int = 40, pr
         if found is None:
             continue
         obj, img = found
-        ok, rvec, tvec = cv2.solvePnP(obj, img, lens.matrix, _dist5(lens.dist), flags=cv2.SOLVEPNP_IPPE)
-        if not ok:
+        # a flat board can fit two mirrored poses: refine both, keep the one that reprojects best
+        count, rvecs, tvecs, _errors = cv2.solvePnPGeneric(obj, img, lens.matrix, _dist5(lens.dist),
+                                                           flags=cv2.SOLVEPNP_IPPE)
+        if not count:
             continue
-        rvec, tvec = cv2.solvePnPRefineLM(obj, img, lens.matrix, _dist5(lens.dist), rvec, tvec)
-        projected, _ = cv2.projectPoints(obj, rvec, tvec, lens.matrix, _dist5(lens.dist))
-        rms = float(np.sqrt(np.mean(np.sum((projected.reshape(-1, 2) - img) ** 2, axis=1))))
+        candidates = []
+        for rvec, tvec in zip(rvecs, tvecs):
+            rvec, tvec = cv2.solvePnPRefineLM(obj, img, lens.matrix, _dist5(lens.dist), rvec, tvec)
+            projected, _ = cv2.projectPoints(obj, rvec, tvec, lens.matrix, _dist5(lens.dist))
+            candidates.append((float(np.sqrt(np.mean(np.sum((projected.reshape(-1, 2) - img) ** 2, axis=1)))),
+                               rvec, tvec))
+        rms, rvec, tvec = min(candidates, key=lambda c: c[0])
         key = (len(obj), -rms)
         if best is None or key > best[0]:
             best = (key, rvec, tvec, rms)
@@ -494,8 +506,8 @@ def undistort_video(src: str | Path, dst: str | Path, lens: Lens, progress: Prog
     src, dst = Path(src), Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.stem + ".part" + dst.suffix)
+    w, h = video_size(src)
     capture = _open(src)
-    w, h = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
     if (w, h) != tuple(lens.size):
         capture.release()
         raise CalibrationError("%s is %dx%d but its lens was measured at %dx%d" % (src.name, w, h, *lens.size))
@@ -503,14 +515,15 @@ def undistort_video(src: str | Path, dst: str | Path, lens: Lens, progress: Prog
     total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     map_x, map_y = cv2.initUndistortRectifyMap(lens.matrix, _dist5(lens.dist), None, lens.matrix, (w, h), cv2.CV_32FC1)
     ffmpeg = find_ffmpeg()
-    process = writer = None
+    process = writer = log = None
     try:
         if ffmpeg:
             command = [ffmpeg, "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
                        "-s", "%dx%d" % (w, h), "-r", repr(float(fps)), "-i", "-", "-i", str(src),
                        "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-crf", "16", "-preset", "medium",
-                       "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", str(part)]
-            process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                       "-pix_fmt", "yuv420p", "-c:a", "copy", str(part)]
+            log = tempfile.TemporaryFile()  # not a pipe: a chatty ffmpeg must never block us
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=log)
         else:
             writer = cv2.VideoWriter(str(part), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
         index = 0
@@ -520,7 +533,11 @@ def undistort_video(src: str | Path, dst: str | Path, lens: Lens, progress: Prog
                 break
             fixed = cv2.remap(frame, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
             if process:
-                process.stdin.write(fixed.tobytes())
+                try:
+                    process.stdin.write(fixed.tobytes())
+                except BrokenPipeError:
+                    process.wait()
+                    raise CalibrationError("ffmpeg stopped on %s: %s" % (src.name, _tail(log)))
             else:
                 writer.write(fixed)
             index += 1
@@ -528,9 +545,8 @@ def undistort_video(src: str | Path, dst: str | Path, lens: Lens, progress: Prog
                 progress("undistort %s: %d/%s" % (src.name, index, total or "?"))
         if process:
             process.stdin.close()
-            error = process.stderr.read().decode("utf-8", "replace")
             if process.wait() != 0:
-                raise CalibrationError("ffmpeg failed on %s: %s" % (src.name, error.strip()[-400:]))
+                raise CalibrationError("ffmpeg failed on %s: %s" % (src.name, _tail(log)))
         if index == 0:
             raise CalibrationError("%s has no readable frames" % src.name)
     except BaseException:
@@ -542,8 +558,15 @@ def undistort_video(src: str | Path, dst: str | Path, lens: Lens, progress: Prog
         capture.release()
         if writer is not None:
             writer.release()
+        if log is not None:
+            log.close()
     part.replace(dst)
     return dst
+
+
+def _tail(log) -> str:
+    log.seek(0)
+    return log.read().decode("utf-8", "replace").strip()[-400:]
 
 
 def match_videos(folder: str | Path, names: Sequence[str]) -> dict:

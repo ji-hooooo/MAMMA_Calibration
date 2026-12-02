@@ -85,7 +85,7 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
             self.busy = False
             self.signals = Signals()
             self.signals.progress.connect(self.log)
-            self.signals.finished.connect(lambda callback, value: callback(value))
+            self.signals.finished.connect(self._deliver)  # bound method: runs on the UI thread
             root = QtWidgets.QVBoxLayout(self)
 
             help_label = QtWidgets.QLabel(HELP)
@@ -169,6 +169,9 @@ def build_window(cameras, output="", result_path=""):  # pragma: no cover - need
             for name, video in cameras:
                 self.add_row(name, video)
             self.refresh()
+
+        def _deliver(self, callback, value):
+            callback(value)
 
         # -- widgets helpers --------------------------------------------
         def _spin(self, row, label, value):
